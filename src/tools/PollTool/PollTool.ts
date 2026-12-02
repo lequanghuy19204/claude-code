@@ -1,4 +1,5 @@
 import { z } from 'zod/v4'
+import type { Base64ImageSource } from '@anthropic-ai/sdk/resources/index.mjs'
 import { buildTool, type ToolDef, type ToolUseContext } from '../../Tool.js'
 import { getExtendedCacheTtlEnabled } from '../../services/api/claude.js'
 import { lazySchema } from '../../utils/lazySchema.js'
@@ -160,8 +161,16 @@ async function pollQueue(session: ReplSession, context: ToolUseContext): Promise
         eventCount = commands.length
         const envelopes = commands.map(cmd => cmd.pollEvent!.envelope)
         const toolsUsed = toolsUsedForDelivery(commands, context.messages)
+        const media = commands.flatMap(cmd => cmd.pollEvent?.media ?? [])
+        const text = formatPollDelivery(envelopes, remainingWakeCount, toolsUsed)
         return {
-          content: formatPollDelivery(envelopes, remainingWakeCount, toolsUsed),
+          content: media.length === 0 ? text : [
+          	{ type: 'text', text },
+          	...media.map(image => ({
+          		type: 'image' as const,
+          		source: { type: 'base64' as const, media_type: image.mediaType as Base64ImageSource['media_type'], data: image.base64 },
+          	})),
+          ],
           eventCount,
           remainingWakeCount,
           ...(toolsUsed.length > 0 && { toolsUsed }),

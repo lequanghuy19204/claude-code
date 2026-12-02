@@ -485,7 +485,8 @@ export const REPLTool = buildTool({
               ...host.drainMessages(),
               ...failurePair(late, true),
             ]
-            const event = { id: evalId, text: formatReplEvalEvent(evalId, Date.now() - startedAt, settled), ...startsTurn() }
+            const resultBlocks = late.error === undefined ? collectResultBlocks(host.calls()) : undefined
+            const event = { id: evalId, text: formatReplEvalEvent(evalId, Date.now() - startedAt, settled), ...(resultBlocks?.images?.length ? { images: resultBlocks.images } : {}), ...startsTurn() }
             deliverReplEvent(session, event, messages)
             // A late eval's running()[i].abort() still stops the calls it left running.
             if (late.leftRunning) session.pending.set(evalId, pendingEval)
