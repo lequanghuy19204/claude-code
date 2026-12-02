@@ -439,6 +439,8 @@ export type QueuedPollEvent = {
   timestamp: string
   /** The conversation's tools used when it was queued. */
   toolsUsed?: string[]
+	/** Images delivered with this event as base64 blocks; absent on events that carry none. */
+	media?: readonly { base64: string; mediaType: string }[]
   settleDelivered?: () => void
   settleDropped?: (reason: Error) => void
 }

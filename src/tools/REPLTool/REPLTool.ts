@@ -469,7 +469,8 @@ export const REPLTool = buildTool({
               ...host.drainMessages(),
               ...(late.error === undefined ? [] : failurePair(input.code, input.description, output)),
             ]
-            const event = { id: evalId, text: formatReplEvalEvent(evalId, Date.now() - startedAt, late.output), ...startsTurn() }
+            const resultBlocks = late.error === undefined ? collectResultBlocks(host.calls()) : undefined
+            const event = { id: evalId, text: formatReplEvalEvent(evalId, Date.now() - startedAt, late.output), ...(resultBlocks?.images?.length ? { images: resultBlocks.images } : {}), ...startsTurn() }
             deliverReplEvent(session, event, messages)
             session.pending.delete(evalId)
           },

@@ -54,6 +54,8 @@ export type ReplEvalEvent = {
   text: string
   /** False: the main thread's eval the user stopped, whose outcome waits for the next turn instead of starting one. */
   startsTurn?: false
+	/** Images a completed call handed the eval; the delivery carries them to the model as image blocks. */
+	images?: readonly { base64: string; mediaType: string }[]
 }
 
 /** One persistent JavaScript context per conversation thread: the main thread or a subagent. */
@@ -162,6 +164,7 @@ export function deliverReplEvent(session: ReplSession, event: ReplEvalEvent, mes
     enqueuePollEvent({
       kind: REPL_EVAL_EVENT_KIND,
       element: event.text,
+      ...(event.images?.length ? { media: event.images } : {}),
       ...(event.startsTurn === false && { startsTurn: false }),
       agentId: session.agentId as never,
     }).catch(() => {})

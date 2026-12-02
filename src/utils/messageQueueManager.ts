@@ -245,6 +245,8 @@ export type PollEventInput = {
   startsTurn?: false
   /** The subagent the event is for (undefined: the main thread). */
   agentId?: AgentId
+	/** Images the event delivers as image blocks (a REPL eval's completed Read results). */
+	media?: readonly { base64: string; mediaType: string }[]
 }
 
 function pollEventCap(kind: string): number {
@@ -302,6 +304,7 @@ export function enqueuePollEvent(input: PollEventInput): Promise<void> {
     ...(input.startsTurn === false && { startsTurn: false }),
     timestamp: new Date().toISOString(),
     toolsUsed: toolsUsedNames(),
+    ...(input.media?.length ? { media: input.media } : {}),
     settleDelivered: () => resolve(),
     settleDropped: reject,
   }
