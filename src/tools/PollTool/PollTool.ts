@@ -3,6 +3,7 @@ import type { Base64ImageSource } from '@anthropic-ai/sdk/resources/index.mjs'
 import { buildTool, type ToolDef, type ToolUseContext } from '../../Tool.js'
 import { getExtendedCacheTtlEnabled } from '../../services/api/claude.js'
 import { lazySchema } from '../../utils/lazySchema.js'
+import { createUserMessage } from '../../utils/messages.js'
 import {
   drainPollEventChunk,
   getCommandQueueSnapshot,
@@ -161,16 +162,17 @@ async function pollQueue(session: ReplSession, context: ToolUseContext): Promise
         eventCount = commands.length
         const envelopes = commands.map(cmd => cmd.pollEvent!.envelope)
         const toolsUsed = toolsUsedForDelivery(commands, context.messages)
-        const media = commands.flatMap(cmd => cmd.pollEvent?.media ?? [])
+        const media = commands.map(cmd =>
+          (cmd.pollEvent?.media ?? []).map(image => ({
+            type: 'image' as const,
+            source: { type: 'base64' as const, media_type: image.mediaType as Base64ImageSource['media_type'], data: image.base64 },
+          })),
+        )
+        const hasMedia = media.some(event => event.length > 0)
         const text = formatPollDelivery(envelopes, remainingWakeCount, toolsUsed)
         return {
-          content: media.length === 0 ? text : [
-          	{ type: 'text', text },
-          	...media.map(image => ({
-          		type: 'image' as const,
-          		source: { type: 'base64' as const, media_type: image.mediaType as Base64ImageSource['media_type'], data: image.base64 },
-          	})),
-          ],
+          content: text,
+          ...(hasMedia && { media }),
           eventCount,
           remainingWakeCount,
           ...(toolsUsed.length > 0 && { toolsUsed }),
@@ -239,7 +241,22 @@ export const PollTool = buildTool({
       const session = findReplSession(key)
       if (!session) return { data: NOTHING }
       const data = await pollQueue(session, context)
-      return { data, newMessages: takeReplLateMessages(session) as never }
+      const late = takeReplLateMessages(session)
+      const images = data.media?.flat() ?? []
+      if (images.length > 0) {
+        late.push(
+          createUserMessage({
+            content: [
+              {
+                type: 'text',
+                text: images.length === 1 ? 'Image read by the REPL result above:' : images.length + ' images read by the REPL result above:',
+              },
+              ...images,
+            ],
+          }),
+        )
+      }
+      return { data, newMessages: late as never }
     } finally {
       activePolls.delete(key)
     }
