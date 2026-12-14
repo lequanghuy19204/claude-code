@@ -26,7 +26,6 @@ import { randomUUID } from 'crypto'
 import {
   getAPIProvider,
   isFirstPartyAnthropicBaseUrl,
-  isFirstPartyAnthropicSession,
 } from 'src/utils/model/providers.js'
 import {
   getAttributionHeader,
@@ -662,10 +661,22 @@ export function getAPIMetadata() {
     }
   }
 
-  // A gateway or cloud provider gets only the session: the device id is
-  // permanent and the account is Anthropic's, so neither belongs there.
-  if (!isFirstPartyAnthropicSession()) {
+  // A cloud provider gets only the session: the device id is permanent and the
+  // account is Anthropic's, so neither belongs there.
+  if (getAPIProvider() !== 'firstParty') {
     return { user_id: jsonStringify({ ...extra, session_id: getSessionId() }) }
+  }
+  // A custom gateway still speaks the first-party wire format and may key on
+  // the device id (HIMO-style gateways reject 400 without it), but the account
+  // uuid stays behind: it identifies an Anthropic account, not this install.
+  if (!isFirstPartyAnthropicBaseUrl()) {
+    return {
+      user_id: jsonStringify({
+        ...extra,
+        device_id: getOrCreateUserID(),
+        session_id: getSessionId(),
+      }),
+    }
   }
   return {
     user_id: jsonStringify({
