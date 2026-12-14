@@ -115,6 +115,18 @@ describe('REPL executor', () => {
     expect((await run('(await searchTools("file"))[0].query')).value).toBe('file')
   })
 
+  test('a script shadowing a harness global does not break later scripts', async () => {
+    const { run } = setup()
+    const first = await run('const tools = "SHADOW_TEST"\ntools')
+    expect(first.value).toBe('SHADOW_TEST')
+    // The transform emits a top-level `var tools`, which in Bun's vm leaves the
+    // global unconfigurable; the next install must still replace it.
+    const second = await run('tools.list()')
+    expect(second.error).toBeUndefined()
+    expect(second.value).toBe("[ 'Read', 'mcp__srv__do-it' ]")
+    expect((await run('typeof describeTool')).value).toBe('function')
+  })
+
   test('time spent waiting on tools does not count toward the timeout', async () => {
     const { run } = setup({ callTool: async () => { await sleep(400); return 1 } })
     const result = await run('await Read({}); await Read({}); "done"', { timeoutMs: 250 })

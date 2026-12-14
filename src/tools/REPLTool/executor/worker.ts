@@ -207,6 +207,13 @@ export function replWorkerMain(): void {
       btoa: s => { const r = b64(1, String(s)); if (r === null) throw new TypeErrorCtor('btoa: the string has characters outside Latin-1'); return r },
     };
     for (const k of keys(globals)) define(globalThis, k, { value: globals[k], writable: true, configurable: true });
+    // A script declaring a harness name (const tools = ..., which the REPL
+    // transform emits as a top-level var) leaves that global unconfigurable, and
+    // Bun's vm then throws on the define while still accepting the assignment.
+    function installGlobal(name, value) {
+      try { define(globalThis, name, { value, writable: true, configurable: true }); return true }
+      catch { try { globalThis[name] = value; return true } catch { return false } }
+    }
     return freeze({
       install(toolsJson, descriptionsJson, search) {
         for (const n of installed) try { delete globalThis[n] } catch {}
@@ -220,10 +227,7 @@ export function replWorkerMain(): void {
           for (const n of spec.names) {
             tools[n] = fn;
             byName[n] = spec.name;
-            try {
-              define(globalThis, n, { value: fn, writable: true, configurable: true });
-              installed.push(n);
-            } catch {}
+            if (installGlobal(n, fn)) installed.push(n);
           }
         }
         tools.list = () => specs.map(s => s.name);
@@ -240,8 +244,7 @@ export function replWorkerMain(): void {
           },
         };
         for (const k of keys(extra)) {
-          define(globalThis, k, { value: extra[k], writable: true, configurable: true });
-          installed.push(k);
+          if (installGlobal(k, extra[k])) installed.push(k);
         }
       },
       fire(id) {
