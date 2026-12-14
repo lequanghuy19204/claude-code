@@ -1,5 +1,5 @@
 {
-  "name": "@esonhugh/claude-code",
+  "name": "@ocean_wave/claude-code",
   "private": true,
   "version": "0.0.0-dev",
   "type": "module",
@@ -11,7 +11,7 @@
     "node": ">=18.0.0"
   },
   "author": "Anthropic <support@anthropic.com>",
-  "license": "SEE LICENSE IN README.md",
+  "license": "UNLICENSED",
   "description": "Recovered Claude Code source tree rebuilt from the published bundle and source map.",
   "homepage": "https://github.com/anthropics/claude-code",
   "bugs": {

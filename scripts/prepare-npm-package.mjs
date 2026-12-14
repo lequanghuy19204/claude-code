@@ -52,7 +52,7 @@ await fs.promises.mkdir(outDir, { recursive: true })
 
 const publishConfig = { access: 'public' }
 // npm trusted publishing verifies provenance against this repository.
-const repository = { type: 'git', url: 'git+https://github.com/Esonhugh/claude-code.git' }
+const repository = { type: 'git', url: 'git+https://github.com/lequanghuy19204/claude-code.git' }
 
 for (const entry of binaryEntries) {
   const packageDir = path.join(outDir, `${entry.platform}-${entry.arch}`)
@@ -103,7 +103,7 @@ await fs.promises.writeFile(
     type: 'module',
     license: rootPackageJson.license,
     bin: {
-      claude: './bin/claude.js',
+      claude: 'bin/claude.js',
     },
     files: [
       'bin/',
