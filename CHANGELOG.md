@@ -9,6 +9,34 @@
 - `变更内容` 按 `#### 新功能` / `#### 变更与对齐` / `#### 修复` / `#### 文档与工具` 分组，每条 release note 独立成行并以 `- ` 开头。
 - `## 2.1.88 base` 固定放在文件末尾作为基线；`bun run check:changelog` 为格式与版本一致性的可执行门禁。
 
+## 2026-12-15 - v2.1.301 - Code Mode REPL 图像投递、harness 全局复位、自定义网关 device_id 与 npm 发布
+
+### 版本状态
+
+- 发布候选：`v2.1.300` 之后的 fork 侧修复汇总，`Makefile`、`README.md` 与构建文档同步至 `2.1.301`，`package.json` 保持 `0.0.0-dev`。`v2.1.300` 仅供 `@ocean_wave/claude-code` npm 试发布，未进入上游 CHANGELOG。
+
+### 关联提交
+
+- `2372ca23` REPL `Read` 结果图像投递、`5add99eb` REPL 图像作为 user 消息附件、`c76cb390` 自定义网关 `metadata.user_id.device_id`、`2f33c27f` REPL harness 全局 shadow 复位、`99ef7407` npm scope 打包。
+
+### 变更内容
+
+#### 修复
+
+- **Code Mode REPL 图像投递**：REPL 脚本中的 `Read` 工具若读到图片，结果图像现在随 `<repl-eval>` 事件一并回传并作为 user 消息附件送达模型，不再在脚本结果里被丢弃（`2372ca23`、`5add99eb`）。
+- **REPL harness 全局被脚本 shadow 后上下文不再失效**：REPL 转换会把顶层 `const`/`let` 改写成 `var`，脚本写 `const tools = ...` 会生成真实全局；Bun 的 `vm` 会让该属性变为不可配置但仍接受赋值，导致下一次 `install()` 的 `defineProperty` 抛 `TypeError: Attempting to change configurable attribute of unconfigurable property`，此后该上下文的每个脚本（含 `1 + 1`）全部失败。现改为 `defineProperty` 被拒绝时回退赋值（`2f33c27f`）。
+- **自定义网关请求元数据带上 `device_id`**：`metadata.user_id` 在自定义网关（provider 仍为 `firstParty`、base URL 非官方）场景下保留 `device_id` 并继续剥离 `account_uuid`，修复按 `device_id` 鉴权的网关返回 HTTP 400；Bedrock、Vertex、OpenAI、Foundry 仍只发送 `session_id` 与 `CLAUDE_CODE_EXTRA_METADATA`（`c76cb390`）。
+
+#### 文档与工具
+
+- **npm 发布打包**：`package.json` 与 `scripts/prepare-npm-package.mjs` 改为 `@ocean_wave` scope 与本 fork 仓库地址，`license` 使用 `UNLICENSED`，launcher 的 `bin` 去掉前导 `./`（`99ef7407`）。
+
+### 测试覆盖
+
+- `bun test src/tools/REPLTool`（含新增 `host.test.ts` shadow 回归）与相关 REPL/compact 测试 266 通过；`bunx tsc --noEmit` 与 `bun run lint` 均无输出。
+- 新增 shadow 回归测试在去掉修复后复现 `TypeError`，恢复修复后通过。
+- `darwin-arm64` binary 经本地 mock API 加真实 PTY 交互验证：修复前第二个 REPL 脚本返回该 `TypeError`，修复后返回 `<result>2</result>`。
+
 ## 2026-12-07 - v2.1.299 - Google Gemini 全栈支持、Electron 桌面端、Web 扩展与会话配置、插件与 Mods 全面升级
 
 ### 版本状态
