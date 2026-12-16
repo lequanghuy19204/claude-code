@@ -47,3 +47,13 @@ test('the editor shows the last response as comments and strips them on save', (
   )
   expect(result.content).toBe('draft edited reply')
 })
+
+test('a reply typed above the context header is preserved on save', () => {
+  writeFileSync(
+    editor,
+    `#!/bin/sh\nprintf 'my reply\\n' | cat - "$1" > "$1.tmp"\nmv "$1.tmp" "$1"\n`,
+  )
+  chmodSync(editor, 0o755)
+  const result = editPromptInEditor('draft ', undefined, 'line one')
+  expect(result.content).toBe('my reply\ndraft ')
+})

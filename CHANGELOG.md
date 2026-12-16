@@ -9,6 +9,29 @@
 - `变更内容` 按 `#### 新功能` / `#### 变更与对齐` / `#### 修复` / `#### 文档与工具` 分组，每条 release note 独立成行并以 `- ` 开头。
 - `## 2.1.88 base` 固定放在文件末尾作为基线；`bun run check:changelog` 为格式与版本一致性的可执行门禁。
 
+## 2026-12-16 - v2.1.302 - Ctrl+G external editor 保存内容回填修复
+
+### 版本状态
+
+- 发布候选：修复 `Ctrl+G` external editor 保存后内容未回填 prompt 输入框的问题，`Makefile`、`README.md` 与构建文档同步至 `2.1.302`，`package.json` 保持 `0.0.0-dev`。
+
+### 关联提交
+
+- 本次 Ctrl+G external editor 修复：`src/utils/editor.ts`、`src/utils/promptEditor.ts`、`src/utils/editor.test.ts`、`src/utils/promptEditor.context.test.ts`。
+
+### 变更内容
+
+#### 修复
+
+- **GUI editor 保存后内容未回填 prompt**：分离窗口编辑器的等待标记改为按编辑器族与可执行文件统一解析，覆盖 `code`、`cursor`、`windsurf`、`codium`、`subl`、`atom`、`gedit`、绝对路径、带参数命令以及 macOS `open -a`；编辑器退出后重新读取临时文件并回填输入框，不再在用户保存前提前读取内容。
+- **externalEditorContext 头部裁剪丢失回复**：`stripContextHeader` 改为只移除生成的上下文头部块，并保留用户在头部上方或周围输入的文本；此前按 reply marker 截断会丢弃写入 marker 之前的内容。
+
+### 测试覆盖
+
+- `bun test src/utils/promptEditor.context.test.ts src/utils/editor.test.ts`：6 项通过，包含上方输入保留与 GUI editor 等待参数回归。
+- `bunx tsc --noEmit --pretty false` 与 `bunx eslint --quiet` 针对变更文件无错误。
+- 本地构建已验证 `darwin-arm64` 与 `win32-x64` 产物及 npm wrapper `--version`/`--help`。
+
 ## 2026-12-15 - v2.1.301 - Code Mode REPL 图像投递、harness 全局复位、自定义网关 device_id 与 npm 发布
 
 ### 版本状态

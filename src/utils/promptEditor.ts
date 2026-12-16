@@ -6,19 +6,17 @@ import {
 import instances from '../ink/instances.js'
 import type { Message } from '../types/message.js'
 import type { PastedContent } from './config.js'
-import { classifyGuiEditor, getExternalEditor } from './editor.js'
+import {
+  classifyGuiEditor,
+  getExternalEditor,
+  resolveEditorCommand,
+} from './editor.js'
 import { execSync_DEPRECATED } from './execSyncWrapper.js'
 import { getFsImplementation } from './fsOperations.js'
 import { toIDEDisplayName } from './ide.js'
 import { getAssistantMessageText } from './messages.js'
 import { writeFileSync_DEPRECATED } from './slowOperations.js'
 import { generateTempFilePath } from './tempfile.js'
-
-// Map of editor command overrides (e.g., to add wait flags)
-const EDITOR_OVERRIDES: Record<string, string> = {
-  code: 'code -w', // VS Code: wait for file to be closed
-  subl: 'subl --wait', // Sublime Text: wait for file to be closed
-}
 
 function isGuiEditor(editor: string): boolean {
   return classifyGuiEditor(editor) !== undefined
@@ -66,8 +64,7 @@ export function editFileInEditor(filePath: string): EditorResult {
   }
 
   try {
-    // Use override command if available, otherwise use the editor as-is
-    const editorCommand = EDITOR_OVERRIDES[editor] ?? editor
+    const editorCommand = resolveEditorCommand(editor)
     execSync_DEPRECATED(`${editorCommand} "${filePath}"`, {
       stdio: 'inherit',
     })
@@ -191,12 +188,46 @@ function formatContextHeader(context: string): string {
   )
 }
 
-function stripContextHeader(content: string): string {
-  const index = content.indexOf(REPLY_MARKER)
-  if (index === -1) return content
-  return content
-    .slice(index + REPLY_MARKER.length)
-    .replace(/^\r?\n\r?\n?/, '')
+function stripContextHeader(content: string, header: string): string {
+  const exactIndex = content.indexOf(header)
+  if (exactIndex !== -1) {
+    return (
+      content.slice(0, exactIndex) + content.slice(exactIndex + header.length)
+    )
+  }
+
+  const headerLines = header.split('\n')
+  while (headerLines.length > 0 && headerLines[headerLines.length - 1] === '') {
+    headerLines.pop()
+  }
+  const contentLines = content.split('\n')
+  const markerIndex = contentLines.findIndex(
+    line => line.replace(/\r$/, '') === REPLY_MARKER,
+  )
+  if (markerIndex === -1) return content
+
+  const headerBeforeMarker = headerLines.length - 1
+  let matched = 0
+  while (matched < headerBeforeMarker) {
+    const contentLine = contentLines[markerIndex - 1 - matched]
+    const headerLine = headerLines[headerBeforeMarker - 1 - matched]
+    if (
+      contentLine === undefined ||
+      contentLine.replace(/\r$/, '') !== headerLine
+    ) {
+      break
+    }
+    matched++
+  }
+
+  const before = contentLines.slice(0, markerIndex - matched)
+  const after = contentLines.slice(markerIndex + 1)
+  let skippedBlankLines = 0
+  while (after[0] === '' && skippedBlankLines < 2) {
+    after.shift()
+    skippedBlankLines++
+  }
+  return [...before, ...after].join('\n')
 }
 
 // sync IO: called from sync context (React components, sync command handlers)
@@ -230,7 +261,7 @@ export function editPromptInEditor(
 
     // Trim a single trailing newline if present (common editor behavior)
     let finalContent = context
-      ? stripContextHeader(result.content)
+      ? stripContextHeader(result.content, header)
       : result.content
     if (finalContent.endsWith('\n') && !finalContent.endsWith('\n\n')) {
       finalContent = finalContent.slice(0, -1)

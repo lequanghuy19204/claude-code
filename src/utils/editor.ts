@@ -36,6 +36,16 @@ const PLUS_N_EDITORS = /\b(vi|vim|nvim|nano|emacs|pico|micro|helix|hx)\b/
 // VS Code and forks use -g file:line. subl uses bare file:line (no -g).
 const VSCODE_FAMILY = new Set(['code', 'cursor', 'windsurf', 'codium'])
 
+function editorExecutable(editor: string): string {
+  const trimmed = editor.trim()
+  const quote = trimmed[0]
+  if (quote === '"' || quote === "'") {
+    const end = trimmed.indexOf(quote, 1)
+    if (end !== -1) return trimmed.slice(1, end)
+  }
+  return trimmed.split(/\s+/)[0] ?? ''
+}
+
 /**
  * Classify the editor as GUI or not. Returns the matched GUI family name
  * for goto-line argv selection, or undefined for terminal editors.
@@ -47,8 +57,34 @@ const VSCODE_FAMILY = new Set(['code', 'cursor', 'windsurf', 'codium'])
  * 'code' → matches.
  */
 export function classifyGuiEditor(editor: string): string | undefined {
-  const base = basename(editor.split(' ')[0] ?? '')
+  const base = basename(editorExecutable(editor))
+  if (process.platform === 'darwin' && base === 'open') return 'open'
   return GUI_EDITORS.find(g => base.includes(g))
+}
+
+const GUI_WAIT_FLAGS: Record<string, string> = {
+  code: '-w',
+  cursor: '--wait',
+  windsurf: '--wait',
+  codium: '--wait',
+  subl: '--wait',
+  atom: '--wait',
+  gedit: '--wait',
+  open: '-W',
+}
+
+const WAIT_FLAG_PATTERN = /(^|\s)(-w|--wait|-W)(?=\s|$)/
+
+/**
+ * Make a GUI editor command block until the edited file is closed so callers
+ * can read the edited content back afterwards. Commands with wait flags
+ * already set are left untouched.
+ */
+export function resolveEditorCommand(editor: string): string {
+  const family = classifyGuiEditor(editor)
+  const waitFlag = family ? GUI_WAIT_FLAGS[family] : undefined
+  if (!waitFlag || WAIT_FLAG_PATTERN.test(editor)) return editor
+  return `${editor} ${waitFlag}`
 }
 
 /**
