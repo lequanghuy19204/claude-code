@@ -45,7 +45,7 @@ make build
 
 ```text
 $ ./built-claude --version
-2.1.302 (Claude Code)
+2.1.303 (Claude Code)
 ```
 
 产物是编译成 bytecode 的单文件，启动很快（`--version` 约 65 ms）；ripgrep 打包在里面，运行时自动解出。
@@ -81,6 +81,7 @@ make download-claude CLAUDE_VERSION=2.1.303    # 产出 ./official-claude（已�
 | `make test` | 运行本地构建 |
 | `make download-claude` | 下载官方 CLI 做对照（`CLAUDE_VERSION=` 指定版本） |
 | `make release-check` | 发布前检查：版本号、CHANGELOG、类型检查、lint、构建产物能跑 `--version` / `--help` |
+| `bun run release:npm` | 端到端发布：release-check、多平台二进制构建、npm 打包、网页 2FA 自动确认并 publish |
 | `bun test <文件>` | 跑单个测试文件 |
 | `bun run check:changed [base]` | 推送前快速检查：对相对 `origin/dev`（或 `base`）改动的文件跑 eslint、增量 tsc 和对应的单元测试 |
 

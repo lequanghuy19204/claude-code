@@ -20,6 +20,7 @@
   "scripts": {
     "build": "bun ./scripts/build.mjs",
     "package:binary": "bun ./scripts/package-binary.mjs",
+    "release:npm": "bun ./scripts/release-npm.mjs",
     "build:web": "bun ./scripts/build-web.mjs",
     "start": "node ./dist/cli.js",
     "start:sourcemap": "node --enable-source-maps ./dist/cli.js",

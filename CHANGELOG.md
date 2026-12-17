@@ -9,6 +9,29 @@
 - `变更内容` 按 `#### 新功能` / `#### 变更与对齐` / `#### 修复` / `#### 文档与工具` 分组，每条 release note 独立成行并以 `- ` 开头。
 - `## 2.1.88 base` 固定放在文件末尾作为基线；`bun run check:changelog` 为格式与版本一致性的可执行门禁。
 
+## 2026-12-17 - v2.1.303 - Windows Ctrl+G Notepad 等待退出修复
+
+### 版本状态
+
+- 发布候选：修复 Windows 默认 `start /wait notepad` 下 `Ctrl+G` external editor 保存并关闭后卡在 “Save and close editor to continue...” 的问题，`Makefile`、`README.md` 与构建文档同步至 `2.1.303`，`package.json` 保持 `0.0.0-dev`。
+
+### 关联提交
+
+- 本次修复：`src/utils/editor.ts`、`src/utils/promptEditor.ts`、`src/utils/editor.test.ts`、`src/utils/promptEditor.context.test.ts`。
+
+### 变更内容
+
+#### 修复
+
+- **Windows Ctrl+G 卡在等待 external editor 退出**：`classifyGuiEditor`/`resolveEditorCommand` 跳过 `start`、`cmd`、`cmd.exe` 启动器及其 `/wait` 等开关，正确识别 `start /wait notepad` 为 GUI 编辑器；GUI 编辑器改用异步 `spawn` 等待进程 `exit`，Windows Notepad 直接启动 `notepad.exe`，不再经过 `cmd /c start /wait` 与阻塞式 `execSync`，并保证在 `finally` 中恢复 Ink 渲染与 stdin，保存关闭后不再停留在 “Save and close editor to continue...”。
+- **Windows 编辑器等待参数**：`notepad`/`notepad++` 通过 shell 启动时补充 `start "" /wait` 前缀，避免引号路径被 `start` 当作窗口标题，并保证编辑器关闭后才读取临时文件回填 prompt。
+
+### 测试覆盖
+
+- `bun test src/utils/editor.test.ts src/utils/promptEditor.context.test.ts`：9 项通过，新增 launcher 解析、Notepad `.exe` 等待和异步 GUI editor 回填回归。
+- `bunx tsc --noEmit --pretty false` 与变更文件 `eslint --quiet` 无错误。
+- 本地构建验证 `darwin-arm64` 与 `win32-x64` binary 及 npm wrapper `--version`/`--help`。
+
 ## 2026-12-16 - v2.1.302 - Ctrl+G external editor 保存内容回填修复
 
 ### 版本状态
