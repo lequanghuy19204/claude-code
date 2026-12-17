@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import instances from '../ink/instances.js'
+import { getExternalEditor } from './editor.js'
 import { createAssistantMessage, createUserMessage } from './messages.js'
 import { editPromptInEditor, getLastResponseText } from './promptEditor.js'
 
@@ -38,8 +39,8 @@ test('last response is the assistant text since the last human prompt', () => {
   expect(getLastResponseText([createUserMessage({ content: 'only' })])).toBeUndefined()
 })
 
-test('the editor shows the last response as comments and strips them on save', () => {
-  const result = editPromptInEditor('draft ', undefined, 'line one\n\nline two')
+test('the editor shows the last response as comments and strips them on save', async () => {
+  const result = await editPromptInEditor('draft ', undefined, 'line one\n\nline two')
   expect(readFileSync(seen, 'utf8')).toBe(
     "# ─── Claude's last response (for reference; removed on save) ───\n" +
       '# line one\n#\n# line two\n' +
@@ -48,12 +49,30 @@ test('the editor shows the last response as comments and strips them on save', (
   expect(result.content).toBe('draft edited reply')
 })
 
-test('a reply typed above the context header is preserved on save', () => {
+test('a reply typed above the context header is preserved on save', async () => {
   writeFileSync(
     editor,
     `#!/bin/sh\nprintf 'my reply\\n' | cat - "$1" > "$1.tmp"\nmv "$1.tmp" "$1"\n`,
   )
   chmodSync(editor, 0o755)
-  const result = editPromptInEditor('draft ', undefined, 'line one')
+  const result = await editPromptInEditor('draft ', undefined, 'line one')
   expect(result.content).toBe('my reply\ndraft ')
+})
+
+test('GUI editor processes are awaited and their edits are read back', async () => {
+  if (process.platform === 'win32') return
+  const guiEditor = join(dir, 'notepad')
+  writeFileSync(guiEditor, `#!/bin/sh\nprintf 'gui reply' >> "$1"\n`)
+  chmodSync(guiEditor, 0o755)
+  const cache = (getExternalEditor as unknown as { cache: { clear(): void } })
+    .cache
+  process.env.VISUAL = guiEditor
+  cache.clear()
+  try {
+    const result = await editPromptInEditor('draft ')
+    expect(result.content).toBe('draft gui reply')
+  } finally {
+    process.env.VISUAL = editor
+    cache.clear()
+  }
 })

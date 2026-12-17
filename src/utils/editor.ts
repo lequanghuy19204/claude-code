@@ -36,14 +36,72 @@ const PLUS_N_EDITORS = /\b(vi|vim|nvim|nano|emacs|pico|micro|helix|hx)\b/
 // VS Code and forks use -g file:line. subl uses bare file:line (no -g).
 const VSCODE_FAMILY = new Set(['code', 'cursor', 'windsurf', 'codium'])
 
-function editorExecutable(editor: string): string {
-  const trimmed = editor.trim()
-  const quote = trimmed[0]
-  if (quote === '"' || quote === "'") {
-    const end = trimmed.indexOf(quote, 1)
-    if (end !== -1) return trimmed.slice(1, end)
+// Shell launchers that wrap the real editor binary in the configured command,
+// e.g. the Windows default `start /wait notepad` or `cmd /c code`.
+const SHELL_LAUNCHERS = new Set(['start', 'cmd', 'cmd.exe'])
+
+export function tokenizeEditorCommand(editor: string): string[] {
+  const tokens: string[] = []
+  let current = ''
+  let quote: '"' | "'" | null = null
+  let tokenStarted = false
+  for (const char of editor.trim()) {
+    if (quote) {
+      if (char === quote) quote = null
+      else current += char
+    } else if (char === '"' || char === "'") {
+      quote = char
+      tokenStarted = true
+    } else if (/\s/.test(char)) {
+      if (tokenStarted || current.length > 0) {
+        tokens.push(current)
+        current = ''
+        tokenStarted = false
+      }
+    } else {
+      current += char
+      tokenStarted = true
+    }
   }
-  return trimmed.split(/\s+/)[0] ?? ''
+  if (tokenStarted || current.length > 0) tokens.push(current)
+  return tokens
+}
+
+// A switch token such as `-w`, `--wait`, `/c` or `/wait`. POSIX absolute paths
+// like `/usr/bin/code` contain another slash and are not switches.
+function isSwitchToken(token: string): boolean {
+  return (
+    /^[-/]/.test(token) &&
+    !token.slice(1).includes('/') &&
+    !token.slice(1).includes('\\')
+  )
+}
+
+/**
+ * Split an editor command into the real editor executable and its arguments,
+ * skipping shell launchers and their switches so `start /wait notepad` and
+ * `cmd /c code` resolve to `notepad` and `code` respectively.
+ */
+export function resolveEditorTarget(editor: string): {
+  executable: string
+  args: string[]
+} {
+  const tokens = tokenizeEditorCommand(editor)
+  let index = 0
+  while (index < tokens.length) {
+    const token = tokens[index]!
+    if (
+      token.length === 0 ||
+      SHELL_LAUNCHERS.has(basename(token).toLowerCase()) ||
+      isSwitchToken(token)
+    ) {
+      index++
+      continue
+    }
+    break
+  }
+  const executable = tokens[index] ?? editor.trim()
+  return { executable, args: tokens.slice(index + 1) }
 }
 
 /**
@@ -54,10 +112,12 @@ function editorExecutable(editor: string): string {
  *
  * Uses basename so /home/alice/code/bin/nvim doesn't match 'code' via the
  * directory component. code-insiders → still matches 'code', /usr/bin/code →
- * 'code' → matches.
+ * 'code' → matches. Shell launcher prefixes (`start /wait notepad`) are
+ * skipped so the Windows default editor is recognized as a GUI editor.
  */
 export function classifyGuiEditor(editor: string): string | undefined {
-  const base = basename(editorExecutable(editor))
+  const { executable } = resolveEditorTarget(editor)
+  const base = basename(executable).toLowerCase()
   if (process.platform === 'darwin' && base === 'open') return 'open'
   return GUI_EDITORS.find(g => base.includes(g))
 }
@@ -73,7 +133,7 @@ const GUI_WAIT_FLAGS: Record<string, string> = {
   open: '-W',
 }
 
-const WAIT_FLAG_PATTERN = /(^|\s)(-w|--wait|-W)(?=\s|$)/
+const WAIT_FLAG_PATTERN = /(^|\s)(-w|--wait|-W|\/wait)(?=\s|$)/i
 
 /**
  * Make a GUI editor command block until the edited file is closed so callers
@@ -83,8 +143,21 @@ const WAIT_FLAG_PATTERN = /(^|\s)(-w|--wait|-W)(?=\s|$)/
 export function resolveEditorCommand(editor: string): string {
   const family = classifyGuiEditor(editor)
   const waitFlag = family ? GUI_WAIT_FLAGS[family] : undefined
-  if (!waitFlag || WAIT_FLAG_PATTERN.test(editor)) return editor
-  return `${editor} ${waitFlag}`
+  if (waitFlag) {
+    if (WAIT_FLAG_PATTERN.test(editor)) return editor
+    return `${editor} ${waitFlag}`
+  }
+  if (
+    process.platform === 'win32' &&
+    (family === 'notepad' || family === 'notepad++') &&
+    !WAIT_FLAG_PATTERN.test(editor) &&
+    !/^\s*(start|cmd|cmd\.exe)\b/i.test(editor)
+  ) {
+    // The empty title keeps `start` from treating a quoted executable path as
+    // the window title.
+    return `start "" /wait ${editor}`
+  }
+  return editor
 }
 
 /**
@@ -100,6 +173,14 @@ function guiGotoArgv(
   if (VSCODE_FAMILY.has(guiFamily)) return ['-g', `${filePath}:${line}`]
   if (guiFamily === 'subl') return [`${filePath}:${line}`]
   return [filePath]
+}
+
+/**
+ * Append `.exe` when a Windows editor command names an extensionless binary
+ * (e.g. `notepad` → `notepad.exe`) so it can be spawned without a shell.
+ */
+export function windowsEditorExecutable(executable: string): string {
+  return basename(executable).includes('.') ? executable : `${executable}.exe`
 }
 
 /**
@@ -122,11 +203,9 @@ export function openFileInExternalEditor(
   if (!editor) return false
 
   // Spawn the user's actual binary (preserves code-insiders, abs paths, etc.).
-  // Split into binary + extra args so multi-word values like 'start /wait
-  // notepad' or 'code --wait' propagate all tokens to spawn.
-  const parts = editor.split(' ')
-  const base = parts[0] ?? editor
-  const editorArgs = parts.slice(1)
+  // resolveEditorTarget strips shell launchers so multi-word defaults like
+  // 'start /wait notepad' or 'code --wait' resolve to the editor itself.
+  const { executable: base, args: editorArgs } = resolveEditorTarget(editor)
   const guiFamily = classifyGuiEditor(editor)
 
   if (guiFamily) {
@@ -134,12 +213,22 @@ export function openFileInExternalEditor(
     const detachedOpts: SpawnOptions = { detached: true, stdio: 'ignore' }
     let child
     if (process.platform === 'win32') {
-      // shell: true on win32 so code.cmd / cursor.cmd / windsurf.cmd resolve —
-      // CreateProcess can't execute .cmd/.bat directly. Assemble quoted command
-      // string; cmd.exe doesn't expand $() or backticks inside double quotes.
-      // Quote each arg so paths with spaces survive the shell join.
-      const gotoStr = gotoArgv.map(a => `"${a}"`).join(' ')
-      child = spawn(`${editor} ${gotoStr}`, { ...detachedOpts, shell: true })
+      if (guiFamily === 'notepad') {
+        // Spawn notepad.exe directly instead of going through `start /wait`,
+        // which adds a cmd.exe middleman for no benefit when launching detached.
+        child = spawn(
+          windowsEditorExecutable(base),
+          [...editorArgs, ...gotoArgv],
+          detachedOpts,
+        )
+      } else {
+        // shell: true on win32 so code.cmd / cursor.cmd / windsurf.cmd resolve —
+        // CreateProcess can't execute .cmd/.bat directly. Assemble quoted command
+        // string; cmd.exe doesn't expand $() or backticks inside double quotes.
+        // Quote each arg so paths with spaces survive the shell join.
+        const gotoStr = gotoArgv.map(a => `"${a}"`).join(' ')
+        child = spawn(`${editor} ${gotoStr}`, { ...detachedOpts, shell: true })
+      }
     } else {
       // POSIX: argv array with no shell — injection-safe. shell: true would
       // expand $() / backticks inside double quotes, and filePath is

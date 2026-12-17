@@ -1,3 +1,4 @@
+import { spawn } from 'child_process'
 import {
   expandPastedTextRefs,
   formatPastedTextRef,
@@ -10,6 +11,9 @@ import {
   classifyGuiEditor,
   getExternalEditor,
   resolveEditorCommand,
+  resolveEditorTarget,
+  tokenizeEditorCommand,
+  windowsEditorExecutable,
 } from './editor.js'
 import { execSync_DEPRECATED } from './execSyncWrapper.js'
 import { getFsImplementation } from './fsOperations.js'
@@ -27,8 +31,73 @@ export type EditorResult = {
   error?: string
 }
 
-// sync IO: called from sync context (React components, sync command handlers)
-export function editFileInEditor(filePath: string): EditorResult {
+type EditorProcessResult = {
+  status: number | null
+  signal: string | null
+  error?: Error
+}
+
+type EditorLaunch = {
+  command: string
+  args: string[]
+  shell: boolean
+}
+
+function buildGuiEditorLaunch(editor: string, filePath: string): EditorLaunch {
+  if (process.platform === 'win32') {
+    if (classifyGuiEditor(editor) === 'notepad') {
+      // Spawn notepad.exe directly: going through `cmd /c start /wait notepad`
+      // adds a middleman whose wait/handle semantics aren't reliable on
+      // Windows 11's packaged Notepad and can hang the session.
+      const { executable, args } = resolveEditorTarget(editor)
+      return {
+        command: windowsEditorExecutable(executable),
+        args: [...args, filePath],
+        shell: false,
+      }
+    }
+    // code.cmd / cursor.cmd and friends need cmd.exe; the wait flag makes the
+    // shell block until the editor window closes.
+    return {
+      command: `${resolveEditorCommand(editor)} "${filePath}"`,
+      args: [],
+      shell: true,
+    }
+  }
+  const [command = editor, ...args] = tokenizeEditorCommand(
+    resolveEditorCommand(editor),
+  )
+  return { command, args: [...args, filePath], shell: false }
+}
+
+function runEditorProcess(launch: EditorLaunch): Promise<EditorProcessResult> {
+  return new Promise(resolve => {
+    let settled = false
+    const finish = (result: EditorProcessResult): void => {
+      if (settled) return
+      settled = true
+      resolve(result)
+    }
+    let child
+    try {
+      child = spawn(launch.command, launch.args, {
+        stdio: 'inherit',
+        shell: launch.shell,
+      })
+    } catch (error) {
+      finish({ status: null, signal: null, error: error as Error })
+      return
+    }
+    child.once('error', error =>
+      finish({ status: null, signal: null, error }),
+    )
+    child.once('exit', (status, signal) => finish({ status, signal }))
+  })
+}
+
+// async: GUI editors are awaited via their process exit event so the event
+// loop stays responsive and Ink can always be resumed afterwards.
+export async function editFileInEditor(filePath: string): Promise<EditorResult> {
   const fs = getFsImplementation()
   const inkInstance = instances.get(process.stdout)
   if (!inkInstance) {
@@ -63,39 +132,83 @@ export function editFileInEditor(filePath: string): EditorResult {
     inkInstance.suspendStdin()
   }
 
+  const restoreInk = (): void => {
+    if (useAlternateScreen) {
+      try {
+        inkInstance.exitAlternateScreen()
+        return
+      } catch {
+        try {
+          inkInstance.resumeStdin()
+        } catch {
+          // Resume below regardless so Ink never stays paused.
+        }
+      }
+    } else {
+      try {
+        inkInstance.resumeStdin()
+      } catch {
+        // Resume below regardless so Ink never stays paused.
+      }
+    }
+    inkInstance.resume()
+  }
+
   try {
-    const editorCommand = resolveEditorCommand(editor)
-    execSync_DEPRECATED(`${editorCommand} "${filePath}"`, {
-      stdio: 'inherit',
-    })
+    let result: EditorProcessResult
+    if (useAlternateScreen) {
+      const editorCommand = resolveEditorCommand(editor)
+      try {
+        execSync_DEPRECATED(`${editorCommand} "${filePath}"`, {
+          stdio: 'inherit',
+        })
+        result = { status: 0, signal: null }
+      } catch (err) {
+        result = { status: null, signal: null }
+        if (
+          typeof err === 'object' &&
+          err !== null &&
+          'status' in err &&
+          typeof (err as { status: unknown }).status === 'number'
+        ) {
+          result.status = (err as { status: number }).status
+        } else {
+          result.error = err instanceof Error ? err : new Error(String(err))
+        }
+      }
+    } else {
+      result = await runEditorProcess(buildGuiEditorLaunch(editor, filePath))
+    }
+
+    if (result.error) {
+      const editorName = toIDEDisplayName(editor)
+      return {
+        content: null,
+        error: `Couldn't open ${editorName} — ${result.error.message}`,
+      }
+    }
+    if (result.signal) {
+      const editorName = toIDEDisplayName(editor)
+      return {
+        content: null,
+        error: `${editorName} closed unexpectedly (${result.signal})`,
+      }
+    }
+    if (result.status !== null && result.status !== 0) {
+      const editorName = toIDEDisplayName(editor)
+      return {
+        content: null,
+        error: `${editorName} exited with code ${result.status}`,
+      }
+    }
 
     // Read the edited content
     const editedContent = fs.readFileSync(filePath, { encoding: 'utf-8' })
     return { content: editedContent }
-  } catch (err) {
-    if (
-      typeof err === 'object' &&
-      err !== null &&
-      'status' in err &&
-      typeof (err as { status: unknown }).status === 'number'
-    ) {
-      const status = (err as { status: number }).status
-      if (status !== 0) {
-        const editorName = toIDEDisplayName(editor)
-        return {
-          content: null,
-          error: `${editorName} exited with code ${status}`,
-        }
-      }
-    }
+  } catch {
     return { content: null }
   } finally {
-    if (useAlternateScreen) {
-      inkInstance.exitAlternateScreen()
-    } else {
-      inkInstance.resumeStdin()
-      inkInstance.resume()
-    }
+    restoreInk()
   }
 }
 
@@ -230,12 +343,13 @@ function stripContextHeader(content: string, header: string): string {
   return [...before, ...after].join('\n')
 }
 
-// sync IO: called from sync context (React components, sync command handlers)
-export function editPromptInEditor(
+// async: delegates to the async editor handoff and reads the file back after
+// the editor process exits.
+export async function editPromptInEditor(
   currentPrompt: string,
   pastedContents?: Record<number, PastedContent>,
   context?: string,
-): EditorResult {
+): Promise<EditorResult> {
   const fs = getFsImplementation()
   const tempFile = generateTempFilePath()
 
@@ -253,7 +367,7 @@ export function editPromptInEditor(
     })
 
     // Delegate to editFileInEditor
-    const result = editFileInEditor(tempFile)
+    const result = await editFileInEditor(tempFile)
 
     if (result.content === null) {
       return result
